@@ -35,19 +35,27 @@ from prism.browser.html_collector import HtmlCollector
 from prism.browser.tabs_sidebar import TabsListWidget
 from prism.distill import ASSET_DIR, DistillWorker
 from prism.distill.core import extract_text_from_html
+import sqlite3
+from PyQt6.QtCore import pyqtSlot
+from PyQt6.QtWidgets import QInputDialog
 from prism.storage import (
     Database,
     DistillationRecord,
+    HistoryRepository,
     LibraryRepository,
     SpectrumRepository,
+    load_temp_username,
+    save_temp_username,
 )
 from prism.spectrum.bridge import SpectrumBridge
 from prism.spectrum.worker import SpectrumChatWorker
 from prism.ui.distill_dialog import DistillDialog
 from prism.ui.library import LibraryDialog
 from prism.ui.logo import load_prism_icon
+from prism.ui.history_dialog import HistoryDialog
 from prism.ui.settings import SettingsDialog
 from prism.ui.spectrum_dialog import SpectrumDialog
+from prism.ui.sync_dialog import SyncDialog, SyncWorker
 
 
 HOME_URL = "./prism/assets/home.html"
@@ -69,6 +77,7 @@ class MainWindow(QMainWindow):
         self.settings = QSettings("Prism", "PrismBrowser")
         self.library = LibraryRepository(Database())
         self.spectrums = SpectrumRepository(self.library.database)
+        self.history = HistoryRepository(self.library.database)
         self.web_profile = create_web_profile(QApplication.instance())
         self.theme = self.library.get_setting("theme", "system")
         self.accent = self.library.get_setting("accent", "violet")
@@ -94,6 +103,7 @@ class MainWindow(QMainWindow):
             self._last_opened_spectrum_id = None
         self.views: list[QWebEngineView] = []
         self._tab_urls: dict[QWebEngineView, QUrl] = {}
+        self._last_recorded_tab_url: dict[QWebEngineView, str] = {}
         self.pinned_views: set[QWebEngineView] = set()
         self.bookmarks: list[dict[str, str]] = self._load_bookmarks()
         self.saved_pinned_urls = self._load_pinned_urls()
@@ -101,6 +111,7 @@ class MainWindow(QMainWindow):
         self.thread_pool = QThreadPool.globalInstance()
         self._distill_workers: dict[int, DistillWorker] = {}
         self._html_collectors: set[HtmlCollector] = set()
+        self._cloud_load_worker: SyncWorker | None = None
 
         root = QWidget()
         root_layout = QHBoxLayout(root)
@@ -215,6 +226,23 @@ class MainWindow(QMainWindow):
         self.library_button.setObjectName("chromeButton")
         self.library_button.clicked.connect(self.open_library)
         chrome.addWidget(self.library_button)
+        self.history_button = QPushButton("History")
+        self.history_button.setObjectName("chromeButton")
+        self.history_button.setToolTip("Browse and search history (⌘H / Ctrl+H)")
+        self.history_button.clicked.connect(self.open_history_dialog)
+        chrome.addWidget(self.history_button)
+        self.sync_button = QPushButton("Cloud Sync")
+        self.sync_button.setObjectName("chromeButton")
+        self.sync_button.setToolTip("Compare and sync storage with cloud backup")
+        self.sync_button.clicked.connect(self.open_sync_dialog)
+        chrome.addWidget(self.sync_button)
+        self.cloud_load_button = QPushButton("Sync from Cloud")
+        self.cloud_load_button.setObjectName("chromeButton")
+        self.cloud_load_button.setToolTip(
+            "Load all files and data from cloud to local storage"
+        )
+        self.cloud_load_button.clicked.connect(self.load_all_from_cloud)
+        chrome.addWidget(self.cloud_load_button)
         self.settings_button = QPushButton("Settings")
         self.settings_button.setObjectName("chromeButton")
         self.settings_button.clicked.connect(self.open_settings)
@@ -275,6 +303,7 @@ class MainWindow(QMainWindow):
             (f"{modifier}+W", self.close_current_tab),
             (f"{modifier}+L", self.focus_address_bar),
             (f"{modifier}+D", self.toggle_bookmark),
+            (f"{modifier}+H", self.open_history_dialog),
             ("8", self.reopen_last_opened_spectrum),
             ("9", self.reopen_last_closed_distillation),
         ]
@@ -400,6 +429,13 @@ class MainWindow(QMainWindow):
     def _record_tab_url(self, view: QWebEngineView, url: QUrl):
         self._tab_urls[view] = url
         self._save_session_state()
+        normalized_url = HistoryRepository.normalize_web_url(url.toString())
+        if normalized_url and self._last_recorded_tab_url.get(view) != normalized_url:
+            self._last_recorded_tab_url[view] = normalized_url
+            try:
+                self.history.record_visit(normalized_url, view.title())
+            except sqlite3.Error:
+                pass
 
     def current_web_view(self) -> QWebEngineView | None:
         widget = self.pages.currentWidget()
@@ -440,6 +476,13 @@ class MainWindow(QMainWindow):
             item.setToolTip(shown_title)
         if view is self.current_web_view():
             self.setWindowTitle(f"{title or 'New tab'} — Prism")
+        current_url = self._tab_urls.get(view, view.url())
+        normalized_url = HistoryRepository.normalize_web_url(current_url.toString())
+        if normalized_url and title.strip():
+            try:
+                self.history.update_title(normalized_url, title.strip())
+            except sqlite3.Error:
+                pass
 
     def update_tab_icon(self, view: QWebEngineView, icon):
         """Refresh a tab's favicon in the sidebar delegate."""
@@ -522,6 +565,7 @@ class MainWindow(QMainWindow):
             )
         self.pinned_views.discard(view)
         self._tab_urls.pop(view, None)
+        self._last_recorded_tab_url.pop(view, None)
         self._home_bridges.pop(view, None)
         self._home_channels.pop(view, None)
         self._spectrum_bridges.pop(view, None)
@@ -1810,6 +1854,102 @@ class MainWindow(QMainWindow):
         if record is None:
             return
         self.open_distillation_record(record)
+
+    def open_history_dialog(self):
+        """Show browsing history and open any selected URL or load from cloud."""
+        try:
+            dialog = HistoryDialog(self.history, self.thread_pool, self)
+        except Exception as exc:
+            QMessageBox.warning(self, "History error", str(exc))
+            return
+        accepted = dialog.exec() == HistoryDialog.DialogCode.Accepted
+        if dialog.cloud_updated:
+            self._reload_synced_state()
+        if not accepted or not dialog.selected_url:
+            return
+        target = QUrl(dialog.selected_url)
+        current = self.current_web_view()
+        if (
+            current is not None
+            and current not in self._spectrum_tab_ids
+            and current not in self._distillation_tab_ids
+            and current.url().toLocalFile().endswith("home.html")
+        ):
+            current.load(target)
+        else:
+            self.add_new_tab(target, dialog.selected_url)
+
+    def open_sync_dialog(self):
+        """Open the cloud comparison, backup, and sync dialog."""
+        dialog = SyncDialog(self.library, self.thread_pool, self)
+        dialog.dataUpdated.connect(self._reload_synced_state)
+        dialog.exec()
+
+    def load_all_from_cloud(self):
+        """Load all files and records from cloud backup into local storage."""
+        if self._cloud_load_worker is not None:
+            return
+        try:
+            username = load_temp_username()
+        except (ValueError, OSError):
+            username = ""
+        if not username:
+            entered, accepted = QInputDialog.getText(
+                self,
+                "Cloud Sync",
+                "Enter your username to load from cloud:",
+            )
+            if not accepted or not entered.strip():
+                return
+            try:
+                save_temp_username(entered.strip())
+                self.history.claim_guest_history(entered.strip())
+            except (ValueError, OSError, sqlite3.Error) as exc:
+                QMessageBox.warning(self, "Invalid username", str(exc))
+                return
+
+        self.cloud_load_button.setEnabled(False)
+        self.cloud_load_button.setText("Syncing…")
+        worker = SyncWorker(
+            db_path=self.library.database.path,
+            action="load_all",
+        )
+        self._cloud_load_worker = worker
+        worker.signals.finished.connect(self._on_cloud_load_finished)
+        worker.signals.error.connect(self._on_cloud_load_error)
+        self.thread_pool.start(worker)
+
+    @pyqtSlot(object, object)
+    def _on_cloud_load_finished(self, report, _overview):
+        self._cloud_load_worker = None
+        self.cloud_load_button.setEnabled(True)
+        self.cloud_load_button.setText("Sync from Cloud")
+        if report.pulled_to_sqlite > 0 or report.pulled_files > 0:
+            self._reload_synced_state()
+        total_loaded = report.pulled_to_sqlite + report.pulled_files
+        message = (
+            f"Loaded {total_loaded} item(s) from cloud to local storage "
+            f"({report.pulled_to_sqlite} record(s), {report.pulled_files} file(s))."
+            if total_loaded
+            else "Local storage already has all files and data from the cloud."
+        )
+        QMessageBox.information(self, "Sync from Cloud", message)
+
+    @pyqtSlot(str)
+    def _on_cloud_load_error(self, message: str):
+        self._cloud_load_worker = None
+        self.cloud_load_button.setEnabled(True)
+        self.cloud_load_button.setText("Sync from Cloud")
+        QMessageBox.warning(self, "Sync from Cloud failed", message)
+
+    def _reload_synced_state(self):
+        """Refresh browser appearance and open Spectrum tabs after cloud retrieval."""
+        self.theme = self.library.get_setting("theme", "system")
+        self.accent = self.library.get_setting("accent", "violet")
+        self.background_path = self.library.get_setting("home_background", "")
+        self.apply_theme()
+        for view in list(self._spectrum_tab_ids):
+            self._run_spectrum_js(view, "prismReloadSpectrum")
 
     def closeEvent(self, event):
         self._save_session_state()

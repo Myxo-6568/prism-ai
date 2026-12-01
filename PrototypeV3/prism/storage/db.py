@@ -7,7 +7,42 @@ from pathlib import Path
 
 from PyQt6.QtCore import QStandardPaths
 
-CURRENT_SCHEMA_VERSION = 1
+import threading
+import uuid
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
+from pathlib import Path
+
+from PyQt6.QtCore import QCoreApplication, QStandardPaths
+
+CURRENT_SCHEMA_VERSION = 4
+_PATH_LOCKS: dict[Path, threading.RLock] = {}
+_PATH_LOCKS_GUARD = threading.Lock()
+
+
+def _lock_for_path(path: Path) -> threading.RLock:
+    resolved = path.resolve()
+    with _PATH_LOCKS_GUARD:
+        lock = _PATH_LOCKS.get(resolved)
+        if lock is None:
+            lock = threading.RLock()
+            _PATH_LOCKS[resolved] = lock
+        return lock
+
+
+def default_app_data_dir() -> Path:
+    """Return Prism's OS app-data directory even when running without a GUI."""
+    if not QCoreApplication.organizationName():
+        QCoreApplication.setOrganizationName("Prism")
+    if not QCoreApplication.applicationName():
+        QCoreApplication.setApplicationName("Prism")
+    data_dir = Path(
+        QStandardPaths.writableLocation(
+            QStandardPaths.StandardLocation.AppDataLocation
+        )
+    )
+    data_dir.mkdir(parents=True, exist_ok=True)
+    return data_dir
 
 
 class Database:
@@ -15,57 +50,89 @@ class Database:
 
     def __init__(self, path: str | Path | None = None):
         if path is None:
-            data_dir = Path(
-                QStandardPaths.writableLocation(
-                    QStandardPaths.StandardLocation.AppDataLocation
-                )
-            )
-            data_dir.mkdir(parents=True, exist_ok=True)
+            data_dir = default_app_data_dir()
             path = data_dir / "prism.sqlite3"
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.initialize()
 
     def connect(self) -> sqlite3.Connection:
-        """Open a configured connection with foreign keys and row access enabled."""
-        connection = sqlite3.connect(self.path, timeout=10)
+        """Open a configured connection with foreign keys and busy timeout enabled."""
+        connection = sqlite3.connect(self.path, timeout=30.0)
         connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA busy_timeout = 30000")
         connection.execute("PRAGMA foreign_keys = ON")
-        connection.execute("PRAGMA journal_mode = WAL")
         return connection
+
+    @contextmanager
+    def write_transaction(self) -> Iterator[sqlite3.Connection]:
+        """Serialize in-process writes and run an IMMEDIATE transaction."""
+        with _lock_for_path(self.path):
+            connection = self.connect()
+            try:
+                connection.execute("BEGIN IMMEDIATE")
+                yield connection
+                connection.commit()
+            except BaseException:
+                connection.rollback()
+                raise
+            finally:
+                connection.close()
 
     def initialize(self) -> None:
         """Create the schema and apply any pending forward migrations."""
-        with self.connect() as connection:
-            connection.execute(
-                """
-                CREATE TABLE IF NOT EXISTS schema_version (
-                    id INTEGER PRIMARY KEY CHECK (id = 1),
-                    version INTEGER NOT NULL
-                )
-                """
-            )
-            connection.execute(
-                "INSERT OR IGNORE INTO schema_version (id, version) VALUES (1, 0)"
-            )
-            row = connection.execute(
-                "SELECT version FROM schema_version WHERE id = 1"
-            ).fetchone()
-            version = int(row["version"])
-            while version < CURRENT_SCHEMA_VERSION:
-                next_version = version + 1
-                self._apply_migration(connection, next_version)
-                connection.execute(
-                    "UPDATE schema_version SET version = ? WHERE id = 1",
-                    (next_version,),
-                )
-                version = next_version
-            if version > CURRENT_SCHEMA_VERSION:
-                if not self._supports_older_application(connection):
-                    raise RuntimeError(
-                        f"Database schema {version} is newer than supported schema "
-                        f"{CURRENT_SCHEMA_VERSION} and is not backward-compatible."
+        with closing(self.connect()) as probe:
+            try:
+                row = probe.execute(
+                    "SELECT version FROM schema_version WHERE id = 1"
+                ).fetchone()
+                if row is not None and (
+                    int(row["version"]) == CURRENT_SCHEMA_VERSION
+                    or (
+                        int(row["version"]) > CURRENT_SCHEMA_VERSION
+                        and self._supports_older_application(probe)
                     )
+                ):
+                    return
+            except sqlite3.OperationalError:
+                pass
+
+        with _lock_for_path(self.path):
+            with closing(self.connect()) as wal_conn:
+                mode_row = wal_conn.execute("PRAGMA journal_mode").fetchone()
+                if mode_row is None or str(mode_row[0]).lower() != "wal":
+                    wal_conn.execute("PRAGMA journal_mode = WAL")
+
+            with self.write_transaction() as connection:
+                connection.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS schema_version (
+                        id INTEGER PRIMARY KEY CHECK (id = 1),
+                        version INTEGER NOT NULL
+                    )
+                    """
+                )
+                connection.execute(
+                    "INSERT OR IGNORE INTO schema_version (id, version) VALUES (1, 0)"
+                )
+                row = connection.execute(
+                    "SELECT version FROM schema_version WHERE id = 1"
+                ).fetchone()
+                version = int(row["version"])
+                while version < CURRENT_SCHEMA_VERSION:
+                    next_version = version + 1
+                    self._apply_migration(connection, next_version)
+                    connection.execute(
+                        "UPDATE schema_version SET version = ? WHERE id = 1",
+                        (next_version,),
+                    )
+                    version = next_version
+                if version > CURRENT_SCHEMA_VERSION:
+                    if not self._supports_older_application(connection):
+                        raise RuntimeError(
+                            f"Database schema {version} is newer than supported schema "
+                            f"{CURRENT_SCHEMA_VERSION} and is not backward-compatible."
+                        )
 
     @staticmethod
     def _supports_older_application(connection: sqlite3.Connection) -> bool:
@@ -108,8 +175,163 @@ class Database:
     @staticmethod
     def _apply_migration(connection: sqlite3.Connection, version: int) -> None:
         """Apply one versioned schema migration."""
+        if version == 2:
+            Database._apply_migration_v2(connection)
+            return
+        if version == 3:
+            Database._apply_migration_v3(connection)
+            return
+        if version == 4:
+            Database._apply_migration_v4(connection)
+            return
         if version != 1:
             raise RuntimeError(f"No database migration is defined for version {version}.")
+
+    @staticmethod
+    def _apply_migration_v2(connection: sqlite3.Connection) -> None:
+        """Add sync identifiers, timestamps, and S3 sync tracking tables."""
+        alter_statements = (
+            "ALTER TABLE distillations ADD COLUMN sync_id TEXT",
+            "ALTER TABLE distillations ADD COLUMN updated_at TEXT",
+            "ALTER TABLE spectrums ADD COLUMN sync_id TEXT",
+            "ALTER TABLE spectrum_blocks ADD COLUMN sync_id TEXT",
+            "ALTER TABLE chat_messages ADD COLUMN sync_id TEXT",
+            "ALTER TABLE settings ADD COLUMN updated_at TEXT",
+        )
+        for statement in alter_statements:
+            connection.execute(statement)
+
+        connection.execute(
+            "UPDATE distillations SET updated_at = created_at WHERE updated_at IS NULL"
+        )
+        connection.execute(
+            "UPDATE settings SET updated_at = CURRENT_TIMESTAMP WHERE updated_at IS NULL"
+        )
+
+        for table in ("distillations", "spectrums", "spectrum_blocks", "chat_messages"):
+            rows = connection.execute(
+                f"SELECT id FROM {table} WHERE sync_id IS NULL OR sync_id = ''"
+            ).fetchall()
+            for row in rows:
+                connection.execute(
+                    f"UPDATE {table} SET sync_id = ? WHERE id = ?",
+                    (uuid.uuid4().hex, int(row["id"])),
+                )
+            connection.execute(
+                f"CREATE UNIQUE INDEX IF NOT EXISTS idx_{table}_sync_id "
+                f"ON {table}(sync_id)"
+            )
+
+        sync_tables = (
+            """
+            CREATE TABLE IF NOT EXISTS sync_manifest (
+                entity_type TEXT NOT NULL,
+                entity_key TEXT NOT NULL,
+                s3_key TEXT NOT NULL,
+                local_hash TEXT NOT NULL,
+                remote_hash TEXT NOT NULL,
+                s3_etag TEXT NOT NULL DEFAULT '',
+                last_synced_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (entity_type, entity_key)
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS sync_tombstones (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                entity_type TEXT NOT NULL,
+                entity_key TEXT NOT NULL,
+                s3_key TEXT NOT NULL DEFAULT '',
+                deleted_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(entity_type, entity_key)
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS synced_files (
+                relative_path TEXT PRIMARY KEY,
+                sha256 TEXT NOT NULL,
+                size_bytes INTEGER NOT NULL,
+                s3_key TEXT NOT NULL DEFAULT '',
+                s3_etag TEXT NOT NULL DEFAULT '',
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS sync_diff_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                user_id TEXT NOT NULL,
+                entity_type TEXT NOT NULL,
+                entity_key TEXT NOT NULL,
+                s3_key TEXT NOT NULL DEFAULT '',
+                diff_kind TEXT NOT NULL,
+                action_taken TEXT NOT NULL,
+                local_hash TEXT NOT NULL DEFAULT '',
+                remote_hash TEXT NOT NULL DEFAULT '',
+                details_json TEXT NOT NULL DEFAULT '{}'
+            )
+            """,
+        )
+        for statement in sync_tables:
+            connection.execute(statement)
+
+    @staticmethod
+    def _apply_migration_v3(connection: sqlite3.Connection) -> None:
+        """Add synced browsing history table."""
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS browsing_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                sync_id TEXT NOT NULL UNIQUE,
+                url TEXT NOT NULL UNIQUE,
+                title TEXT NOT NULL DEFAULT '',
+                visited_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                visit_count INTEGER NOT NULL DEFAULT 1,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_browsing_history_visited_at
+            ON browsing_history(visited_at DESC, id DESC)
+            """
+        )
+
+    @staticmethod
+    def _apply_migration_v4(connection: sqlite3.Connection) -> None:
+        """Scope browsing history entries per username."""
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS browsing_history_v4 (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                sync_id TEXT NOT NULL UNIQUE,
+                username TEXT NOT NULL DEFAULT '',
+                url TEXT NOT NULL,
+                title TEXT NOT NULL DEFAULT '',
+                visited_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                visit_count INTEGER NOT NULL DEFAULT 1,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(username, url)
+            )
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO browsing_history_v4 (
+                id, sync_id, username, url, title, visited_at, visit_count, updated_at
+            )
+            SELECT id, sync_id, '', url, title, visited_at, visit_count, updated_at
+            FROM browsing_history
+            """
+        )
+        connection.execute("DROP TABLE browsing_history")
+        connection.execute("ALTER TABLE browsing_history_v4 RENAME TO browsing_history")
+        connection.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_browsing_history_user_visited
+            ON browsing_history(username, visited_at DESC, id DESC)
+            """
+        )
         statements = (
             """
             CREATE TABLE distillations (

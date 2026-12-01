@@ -1,6 +1,7 @@
 PyQt6>=6.6
 PyQt6-WebEngine>=6.6
 beautifulsoup4>=4.12
+boto3>=1.34
 google-genai>=1.0
 python-dotenv>=1.0
 Markdown>=3.5

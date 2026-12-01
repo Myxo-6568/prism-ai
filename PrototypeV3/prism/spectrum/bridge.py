@@ -7,6 +7,7 @@ import binascii
 import json
 import math
 import re
+import sqlite3
 import uuid
 from pathlib import Path
 
