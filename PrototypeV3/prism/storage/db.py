@@ -175,6 +175,9 @@ class Database:
     @staticmethod
     def _apply_migration(connection: sqlite3.Connection, version: int) -> None:
         """Apply one versioned schema migration."""
+        if version == 1:
+            Database._apply_migration_v1(connection)
+            return
         if version == 2:
             Database._apply_migration_v2(connection)
             return
@@ -184,22 +187,100 @@ class Database:
         if version == 4:
             Database._apply_migration_v4(connection)
             return
-        if version != 1:
-            raise RuntimeError(f"No database migration is defined for version {version}.")
+        raise RuntimeError(f"No database migration is defined for version {version}.")
+
+    @staticmethod
+    def _apply_migration_v1(connection: sqlite3.Connection) -> None:
+        """Create the initial Prism v1 tables."""
+        statements = (
+            """
+            CREATE TABLE IF NOT EXISTS distillations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                title TEXT NOT NULL,
+                mode TEXT NOT NULL,
+                markdown TEXT NOT NULL,
+                html TEXT NOT NULL
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS distillation_sources (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                distillation_id INTEGER NOT NULL
+                    REFERENCES distillations(id) ON DELETE CASCADE,
+                url TEXT NOT NULL,
+                title TEXT NOT NULL
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS spectrums (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                title TEXT NOT NULL,
+                source_url TEXT NOT NULL DEFAULT ''
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS spectrum_blocks (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                spectrum_id INTEGER NOT NULL
+                    REFERENCES spectrums(id) ON DELETE CASCADE,
+                position INTEGER NOT NULL,
+                kind TEXT NOT NULL CHECK (kind IN ('text', 'image', 'quote', 'heading')),
+                content TEXT NOT NULL,
+                source_url TEXT NOT NULL DEFAULT ''
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS spectrum_annotations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                spectrum_id INTEGER NOT NULL
+                    REFERENCES spectrums(id) ON DELETE CASCADE,
+                block_id INTEGER REFERENCES spectrum_blocks(id) ON DELETE SET NULL,
+                data_json TEXT NOT NULL
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS chat_messages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                spectrum_id INTEGER REFERENCES spectrums(id) ON DELETE SET NULL,
+                role TEXT NOT NULL,
+                content TEXT NOT NULL,
+                image_paths_json TEXT NOT NULL DEFAULT '[]',
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            )
+            """,
+        )
+        for statement in statements:
+            connection.execute(statement)
 
     @staticmethod
     def _apply_migration_v2(connection: sqlite3.Connection) -> None:
         """Add sync identifiers, timestamps, and S3 sync tracking tables."""
-        alter_statements = (
-            "ALTER TABLE distillations ADD COLUMN sync_id TEXT",
-            "ALTER TABLE distillations ADD COLUMN updated_at TEXT",
-            "ALTER TABLE spectrums ADD COLUMN sync_id TEXT",
-            "ALTER TABLE spectrum_blocks ADD COLUMN sync_id TEXT",
-            "ALTER TABLE chat_messages ADD COLUMN sync_id TEXT",
-            "ALTER TABLE settings ADD COLUMN updated_at TEXT",
+        alter_columns = (
+            ("distillations", "sync_id", "TEXT"),
+            ("distillations", "updated_at", "TEXT"),
+            ("spectrums", "sync_id", "TEXT"),
+            ("spectrum_blocks", "sync_id", "TEXT"),
+            ("chat_messages", "sync_id", "TEXT"),
+            ("settings", "updated_at", "TEXT"),
         )
-        for statement in alter_statements:
-            connection.execute(statement)
+        for table, column, col_type in alter_columns:
+            existing_cols = {
+                row["name"]
+                for row in connection.execute(f"PRAGMA table_info({table})").fetchall()
+            }
+            if column not in existing_cols:
+                connection.execute(
+                    f"ALTER TABLE {table} ADD COLUMN {column} {col_type}"
+                )
 
         connection.execute(
             "UPDATE distillations SET updated_at = created_at WHERE updated_at IS NULL"
@@ -300,103 +381,41 @@ class Database:
     @staticmethod
     def _apply_migration_v4(connection: sqlite3.Connection) -> None:
         """Scope browsing history entries per username."""
-        connection.execute(
-            """
-            CREATE TABLE IF NOT EXISTS browsing_history_v4 (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                sync_id TEXT NOT NULL UNIQUE,
-                username TEXT NOT NULL DEFAULT '',
-                url TEXT NOT NULL,
-                title TEXT NOT NULL DEFAULT '',
-                visited_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                visit_count INTEGER NOT NULL DEFAULT 1,
-                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                UNIQUE(username, url)
+        existing_cols = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(browsing_history)").fetchall()
+        }
+        if "username" not in existing_cols:
+            connection.execute("DROP TABLE IF EXISTS browsing_history_v4")
+            connection.execute(
+                """
+                CREATE TABLE browsing_history_v4 (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    sync_id TEXT NOT NULL UNIQUE,
+                    username TEXT NOT NULL DEFAULT '',
+                    url TEXT NOT NULL,
+                    title TEXT NOT NULL DEFAULT '',
+                    visited_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    visit_count INTEGER NOT NULL DEFAULT 1,
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE(username, url)
+                )
+                """
             )
-            """
-        )
-        connection.execute(
-            """
-            INSERT INTO browsing_history_v4 (
-                id, sync_id, username, url, title, visited_at, visit_count, updated_at
+            connection.execute(
+                """
+                INSERT INTO browsing_history_v4 (
+                    id, sync_id, username, url, title, visited_at, visit_count, updated_at
+                )
+                SELECT id, sync_id, '', url, title, visited_at, visit_count, updated_at
+                FROM browsing_history
+                """
             )
-            SELECT id, sync_id, '', url, title, visited_at, visit_count, updated_at
-            FROM browsing_history
-            """
-        )
-        connection.execute("DROP TABLE browsing_history")
-        connection.execute("ALTER TABLE browsing_history_v4 RENAME TO browsing_history")
+            connection.execute("DROP TABLE browsing_history")
+            connection.execute("ALTER TABLE browsing_history_v4 RENAME TO browsing_history")
         connection.execute(
             """
             CREATE INDEX IF NOT EXISTS idx_browsing_history_user_visited
             ON browsing_history(username, visited_at DESC, id DESC)
             """
         )
-        statements = (
-            """
-            CREATE TABLE distillations (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                title TEXT NOT NULL,
-                mode TEXT NOT NULL,
-                markdown TEXT NOT NULL,
-                html TEXT NOT NULL
-            )
-            """,
-            """
-            CREATE TABLE distillation_sources (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                distillation_id INTEGER NOT NULL
-                    REFERENCES distillations(id) ON DELETE CASCADE,
-                url TEXT NOT NULL,
-                title TEXT NOT NULL
-            )
-            """,
-            """
-            CREATE TABLE spectrums (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                title TEXT NOT NULL,
-                source_url TEXT NOT NULL DEFAULT ''
-            )
-            """,
-            """
-            CREATE TABLE spectrum_blocks (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                spectrum_id INTEGER NOT NULL
-                    REFERENCES spectrums(id) ON DELETE CASCADE,
-                position INTEGER NOT NULL,
-                kind TEXT NOT NULL CHECK (kind IN ('text', 'image', 'quote', 'heading')),
-                content TEXT NOT NULL,
-                source_url TEXT NOT NULL DEFAULT ''
-            )
-            """,
-            """
-            CREATE TABLE spectrum_annotations (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                spectrum_id INTEGER NOT NULL
-                    REFERENCES spectrums(id) ON DELETE CASCADE,
-                block_id INTEGER REFERENCES spectrum_blocks(id) ON DELETE SET NULL,
-                data_json TEXT NOT NULL
-            )
-            """,
-            """
-            CREATE TABLE chat_messages (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                spectrum_id INTEGER REFERENCES spectrums(id) ON DELETE SET NULL,
-                role TEXT NOT NULL,
-                content TEXT NOT NULL,
-                image_paths_json TEXT NOT NULL DEFAULT '[]',
-                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-            )
-            """,
-            """
-            CREATE TABLE settings (
-                key TEXT PRIMARY KEY,
-                value TEXT NOT NULL
-            )
-            """,
-        )
-        for statement in statements:
-            connection.execute(statement)
