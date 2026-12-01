@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import os
 import re
 import time
 import unicodedata
@@ -164,21 +165,47 @@ def _generate_with_retry(client: genai.Client, prompt: str) -> str:
     raise RuntimeError("Gemini summarization failed after all retry attempts.")
 
 
+def get_gemini_api_key(env_file: str | Path | None = None) -> str:
+    """Resolve GEMINI_API_KEY from environment variables or a project .env file."""
+    env_value = os.environ.get("GEMINI_API_KEY", "").strip()
+    if env_value:
+        return env_value
+
+    candidates: list[Path] = []
+    if env_file is not None:
+        candidates.append(Path(env_file))
+    else:
+        candidates.append(ENV_FILE)
+        cwd_env = Path.cwd() / ".env"
+        if cwd_env.resolve() != ENV_FILE.resolve():
+            candidates.append(cwd_env)
+
+    for candidate in candidates:
+        if candidate.is_file():
+            try:
+                loaded = dotenv_values(candidate, interpolate=False)
+            except OSError:
+                continue
+            for key, value in loaded.items():
+                if key.upper() == "GEMINI_API_KEY" and value and value.strip():
+                    return value.strip()
+
+    raise RuntimeError(
+        "GEMINI_API_KEY is missing from your environment variables or .env file."
+    )
+
+
 def summarize_text_with_gemini(
     text: str,
     page_title: str = "",
     source_url: str = "",
     research_focus: str = "",
 ) -> str:
-    """Summarize extracted webpage text using the API key stored in the root .env."""
+    """Summarize extracted webpage text using the API key stored in .env or env."""
     if not text.strip():
         return "No readable text could be extracted from this page."
 
-    api_key = dotenv_values(ENV_FILE, interpolate=False).get("GEMINI_API_KEY")
-    if not api_key:
-        raise RuntimeError(
-            "GEMINI_API_KEY is missing from the project's .env file."
-        )
+    api_key = get_gemini_api_key()
     client = genai.Client(api_key=api_key)
     prompt = _build_single_source_prompt(
         text, page_title, source_url, research_focus
@@ -465,9 +492,7 @@ def distill_sources_to_result(
     if not sources:
         raise ValueError("Select at least one source tab to distill.")
     prompt = _build_multi_source_prompt(sources, mode, research_focus)
-    api_key = dotenv_values(ENV_FILE, interpolate=False).get("GEMINI_API_KEY")
-    if not api_key:
-        raise RuntimeError("GEMINI_API_KEY is missing from the project's .env file.")
+    api_key = get_gemini_api_key()
     summary = _generate_with_retry(genai.Client(api_key=api_key), prompt)
 
     title = (

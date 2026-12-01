@@ -34,9 +34,26 @@ py -m venv .venv
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 Copy-Item .env.example .env
-# Add your Gemini API key to .env to enable AI features.
-python test.py
+# Add your Gemini API key (and optional AWS credentials) to .env.
+python run.py
 ```
+
+### PyCharm (`venv`) setup
+
+1. Open `PrototypeV3` as your project folder in PyCharm (or mark `PrototypeV3` as
+   **Sources Root** if opening the parent repository).
+2. Go to **Settings / Preferences -> Python Interpreter -> Add Interpreter ->
+   Add Local Interpreter -> Virtualenv Environment** and create/select `.venv`.
+3. Install dependencies when prompted from `requirements.txt` / `pyproject.toml`,
+   or run `python -m pip install -e .` in PyCharm's terminal inside `.venv`.
+4. Copy `.env.example` to `.env` (or set `GEMINI_API_KEY` and optional AWS S3
+   keys in your PyCharm Run Configuration environment variables).
+5. Right-click `run.py` and select **Run 'run'** (use `run.py` instead of
+   right-clicking `test.py` so PyCharm runs the browser rather than test discovery).
+6. To run unit tests in PyCharm or from a `venv` terminal:
+   ```sh
+   python -m unittest discover -s prism/tests -v
+   ```
 
 The `.env` file is optional for launching Prism. Without a key, browsing and
 local Library/Spectrum features work; Gemini-powered requests display an error

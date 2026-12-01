@@ -10,17 +10,16 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from dotenv import dotenv_values
 from google import genai
 from google.genai import types
 from PyQt6.QtCore import QObject, QRunnable, QStandardPaths, pyqtSignal, pyqtSlot
 
 from prism.distill.core import (
-    ENV_FILE,
     FALLBACK_MODEL_NAME,
     MAX_ATTEMPTS,
     MODEL_NAME,
     _status_code,
+    get_gemini_api_key,
 )
 
 MAX_TOOL_STEPS = 8
@@ -257,9 +256,7 @@ class SpectrumChatWorker(QRunnable):
         """Generate the assistant turn and execute up to eight approved tools."""
         self.signals.started.emit()
         try:
-            api_key = dotenv_values(ENV_FILE, interpolate=False).get("GEMINI_API_KEY")
-            if not api_key:
-                raise RuntimeError("GEMINI_API_KEY is missing from the project's .env file.")
+            api_key = get_gemini_api_key()
             client = genai.Client(api_key=api_key)
             contents = self._build_contents()
             system_instruction = (

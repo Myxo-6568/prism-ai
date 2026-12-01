@@ -5,6 +5,10 @@ import sys
 from pathlib import Path
 from typing import Callable
 
+_PROJECT_ROOT = str(Path(__file__).resolve().parent)
+if _PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, _PROJECT_ROOT)
+
 from PyQt6.QtCore import QSettings, QStandardPaths, QThreadPool, Qt, QUrl, pyqtSlot
 from PyQt6.QtGui import QAction, QKeySequence
 from PyQt6.QtWidgets import (
@@ -35,9 +39,6 @@ from prism.browser.html_collector import HtmlCollector
 from prism.browser.tabs_sidebar import TabsListWidget
 from prism.distill import ASSET_DIR, DistillWorker
 from prism.distill.core import extract_text_from_html
-import sqlite3
-from PyQt6.QtCore import pyqtSlot
-from PyQt6.QtWidgets import QInputDialog
 from prism.storage import (
     Database,
     DistillationRecord,
@@ -58,8 +59,8 @@ from prism.ui.spectrum_dialog import SpectrumDialog
 from prism.ui.sync_dialog import SyncDialog, SyncWorker
 
 
-HOME_URL = "./prism/assets/home.html"
 HOME_PAGE = Path(__file__).resolve().parent / "prism" / "assets" / "home.html"
+HOME_URL = str(HOME_PAGE)
 SPECTRUM_PAGE = Path(__file__).resolve().parent / "prism" / "assets" / "spectrum.html"
 ACCENTS = {
     "violet": "#6d5ce7",
@@ -2032,11 +2033,16 @@ class MainWindow(QMainWindow):
         """
 
 
-if __name__ == "__main__":
+def main() -> int:
+    """Launch the Prism desktop browser application."""
     app = QApplication(sys.argv)
     app.setApplicationName("Prism")
     app.setOrganizationName("Prism")
     app.setWindowIcon(load_prism_icon())
     window = MainWindow()
     window.show()
-    sys.exit(app.exec())
+    return app.exec()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

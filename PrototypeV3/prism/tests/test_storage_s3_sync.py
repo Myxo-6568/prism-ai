@@ -27,6 +27,7 @@ from prism.storage import (  # noqa: E402
     load_temp_username,
     save_temp_username,
 )
+from prism.distill.core import get_gemini_api_key  # noqa: E402
 from prism.storage.s3_sync import main as s3_sync_main  # noqa: E402
 from prism.ui.history_dialog import HistoryDialog  # noqa: E402
 from prism.ui.sync_dialog import SyncDialog, SyncWorker  # noqa: E402
@@ -233,6 +234,15 @@ class StorageS3SyncTests(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             save_temp_username("../escape", username_file=username_file)
+
+    def test_gemini_api_key_supports_dotenv_and_env_vars(self) -> None:
+        gemini_env = self.root / "gemini.env"
+        gemini_env.write_text("GEMINI_API_KEY=dotenv-secret-key\n", encoding="utf-8")
+        with patch.dict("os.environ", {}, clear=True):
+            self.assertEqual(get_gemini_api_key(gemini_env), "dotenv-secret-key")
+
+        with patch.dict("os.environ", {"GEMINI_API_KEY": "pycharm-env-key"}, clear=True):
+            self.assertEqual(get_gemini_api_key(gemini_env), "pycharm-env-key")
 
     def test_push_compare_pull_and_user_prefix_isolation(self) -> None:
         _db_a, lib_a, spec_a, sync_a, dir_a = self._make_sync("device_a", user_id="user_alpha")
