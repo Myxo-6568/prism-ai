@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>New Tab — Prism</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --accent: #6d5ce7;
+      --text: #282832;
+      --muted: #777885;
+      --surface: rgb(255 255 255 / 84%);
+      --border: rgb(66 66 86 / 12%);
+      --scrim: rgb(30 30 42 / 12%);
+    }
+
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --text: #f3f2f8;
+      --muted: #c1bece;
+      --surface: rgb(34 33 44 / 84%);
+      --border: rgb(255 255 255 / 14%);
+      --scrim: rgb(8 8 15 / 30%);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      min-height: 100vh;
+      margin: 0;
+      display: grid;
+      place-items: center;
+      overflow: hidden;
+      color: var(--text);
+      font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background:
+        radial-gradient(ellipse at 18% 18%, rgb(206 196 255 / 72%), transparent 42%),
+        radial-gradient(ellipse at 82% 78%, rgb(181 225 246 / 66%), transparent 45%),
+        linear-gradient(135deg, #f8f6ff, #edf2fb 55%, #f8f4fb);
+      background-size: cover;
+      background-position: center;
+      background-attachment: fixed;
+    }
+
+    body::before {
+      position: fixed;
+      z-index: 0;
+      inset: 0;
+      background: var(--scrim);
+      content: "";
+      pointer-events: none;
+    }
+
+    main {
+      position: relative;
+      z-index: 1;
+      display: flex;
+      width: min(600px, calc(100vw - 32px));
+      flex-direction: column;
+      align-items: center;
+      gap: 25px;
+      padding: 36px 0;
+    }
+
+    .logo {
+      width: clamp(86px, 16vw, 128px);
+      height: clamp(86px, 16vw, 128px);
+      object-fit: contain;
+      filter: drop-shadow(0 10px 24px rgb(33 30 58 / 13%));
+    }
+
+    .wordmark {
+      margin-top: -22px;
+      color: var(--text);
+      font-size: 19px;
+      font-weight: 650;
+      letter-spacing: .04em;
+    }
+
+    form {
+      display: flex;
+      width: 100%;
+      min-height: 58px;
+      align-items: center;
+      gap: 12px;
+      padding: 7px 9px 7px 20px;
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      background: var(--surface);
+      box-shadow: 0 14px 42px rgb(36 34 58 / 12%);
+      backdrop-filter: blur(20px);
+    }
+
+    .search-icon {
+      color: var(--muted);
+      font-size: 19px;
+    }
+
+    input {
+      width: 100%;
+      min-width: 0;
+      border: 0;
+      outline: 0;
+      background: transparent;
+      color: var(--text);
+      font: inherit;
+    }
+
+    input::placeholder { color: var(--muted); }
+
+    button {
+      width: 40px;
+      height: 40px;
+      flex: 0 0 auto;
+      border: 0;
+      border-radius: 12px;
+      background: var(--accent);
+      color: white;
+      cursor: pointer;
+      font-size: 19px;
+    }
+
+    button:hover { filter: brightness(.94); }
+  </style>
+</head>
+<body>
+  <main>
+    <img class="logo" src="prism_logo.svg" alt="Prism">
+    <div class="wordmark">prism</div>
+    <form id="search-form" role="search">
+      <span class="search-icon" aria-hidden="true">⌕</span>
+      <input id="search-input" type="text" placeholder="Search or enter an address"
+             aria-label="Search or enter an address" autocomplete="off" autofocus>
+      <button type="submit" aria-label="Search">↵</button>
+    </form>
+  </main>
+  <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
+  <script>
+    "use strict";
+    let prismBridge = null;
+    const form = document.getElementById("search-form");
+    const input = document.getElementById("search-input");
+
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const query = input.value.trim();
+      if (query && prismBridge) prismBridge.search(query);
+    });
+
+    function applyAppearance(appearance) {
+      document.documentElement.dataset.theme = appearance.theme === "dark"
+        ? "dark" : "light";
+      if (appearance.accent) {
+        document.documentElement.style.setProperty("--accent", appearance.accent);
+      }
+      if (appearance.backgroundUrl) {
+        document.body.style.backgroundImage =
+          `linear-gradient(var(--scrim), var(--scrim)), url("${appearance.backgroundUrl}")`;
+      } else {
+        document.body.style.backgroundImage = "";
+      }
+    }
+
+    if (typeof QWebChannel !== "undefined" && typeof qt !== "undefined") {
+      new QWebChannel(qt.webChannelTransport, (channel) => {
+        prismBridge = channel.objects.prism;
+        prismBridge.get_appearance((value) => applyAppearance(JSON.parse(value)));
+        prismBridge.appearanceChanged.connect((value) =>
+          applyAppearance(JSON.parse(value)));
+      });
+    }
+  </script>
+</body>
+</html>
