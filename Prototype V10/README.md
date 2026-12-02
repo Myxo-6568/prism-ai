@@ -1,4 +1,7 @@
 # Prism
+'''sh
+Final folder: Prototype V10 is the final prototype folder. Its P9 subfolder contains all project files.
+'''
 
 Prism is a PyQt6 research browser that combines persistent browsing with
 AI-assisted tab distillation and editable research notes called **Spectrums**.
