@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Request Dashboard — Prism</title>
+  <link rel="stylesheet" href="telemetry_dashboard.css">
+</head>
+<body>
+  <main class="dashboard">
+    <header class="topbar">
+      <div>
+        <p class="eyebrow">PRISM · LOCAL SQLITE METRICS</p>
+        <h1>Request Dashboard</h1>
+        <p class="subtitle">Live browser and AI request activity on this device.</p>
+      </div>
+      <div class="live-state"><span class="pulse"></span><span id="connection">Connecting…</span></div>
+    </header>
+
+    <section class="section">
+      <h2>AI requests · Distill + Spectrum</h2>
+      <div class="cards">
+        <article class="card"><span>Total requests</span><strong id="ai-requests">—</strong><small>Lifetime Gemini API attempts</small></article>
+        <article class="card"><span>Requests / min</span><strong id="ai-rate">—</strong><small>Rolling last 60 seconds</small></article>
+        <article class="card"><span>Average latency</span><strong id="ai-avg">—</strong><small>Completed calls, last 24 hours</small></article>
+        <article class="card"><span>P95 latency</span><strong id="ai-p95">—</strong><small>Completed calls, last 24 hours</small></article>
+        <article class="card"><span>Failed requests</span><strong id="ai-failed">—</strong><small>Last 24 hours</small></article>
+      </div>
+    </section>
+
+    <section class="section">
+      <h2>Telemetry delivery · Heartbeats + events</h2>
+      <div class="cards">
+        <article class="card"><span>Total requests</span><strong id="telemetry-requests">—</strong><small>Lifetime POST attempts</small></article>
+        <article class="card"><span>Requests / min</span><strong id="telemetry-rate">—</strong><small>Rolling last 60 seconds</small></article>
+        <article class="card"><span>Average latency</span><strong id="telemetry-avg">—</strong><small>POST attempts, last 24 hours</small></article>
+        <article class="card"><span>P95 latency</span><strong id="telemetry-p95">—</strong><small>POST attempts, last 24 hours</small></article>
+        <article class="card"><span>Failed requests</span><strong id="telemetry-failed">—</strong><small>Last 24 hours</small></article>
+      </div>
+    </section>
+
+    <section class="section activity">
+      <div class="activity-heading">
+        <h2>Recent activity</h2>
+        <span id="updated">Waiting for local database…</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Time</th><th>Type</th><th>Feature / endpoint</th><th>Latency</th><th>Status</th></tr></thead>
+          <tbody id="events"><tr><td colspan="5" class="empty">Loading local request history…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+    <p id="error" class="error" role="alert"></p>
+  </main>
+  <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
+  <script src="telemetry_dashboard.js"></script>
+</body>
+</html>

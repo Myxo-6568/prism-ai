@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Spectrum — Prism</title>
+  <link rel="stylesheet" href="spectrum.css">
+  <link rel="stylesheet" href="katex/katex.min.css">
+  <script defer src="katex/katex.min.js"></script>
+  <script defer src="katex/auto-render.min.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="home.html" aria-label="Prism home">prism</a>
+    <span id="save-status" role="status">Loading Spectrum…</span>
+    <div class="history-actions">
+      <button id="undo" type="button" title="Undo">↶</button>
+      <button id="redo" type="button" title="Redo">↷</button>
+      <button id="toggle-annotations" type="button" title="Toggle drawing tools">Draw</button>
+    </div>
+  </header>
+  <div class="workspace">
+    <main id="note-surface">
+      <section class="note-header">
+        <p class="eyebrow">PRISM SPECTRUM</p>
+        <input id="note-title" aria-label="Spectrum title" placeholder="Untitled Spectrum">
+        <a id="source-link" target="_blank" rel="noopener noreferrer"></a>
+      </section>
+      <nav class="editor-toolbar" aria-label="Spectrum editing tools">
+        <label for="new-block-kind">Add</label>
+        <select id="new-block-kind">
+          <option value="text">Text</option>
+          <option value="heading">Heading</option>
+          <option value="quote">Quote</option>
+        </select>
+        <button id="add-block" type="button">＋ Block</button>
+        <label class="file-button" for="image-file">＋ Image</label>
+        <input id="image-file" type="file" accept="image/*" hidden>
+        <span class="toolbar-hint">Edit Markdown, or preview a block to render it.</span>
+      </nav>
+      <nav id="annotation-toolbar" class="annotation-toolbar" aria-label="Drawing tools" hidden>
+        <button type="button" data-tool="pen" class="active">Pen</button>
+        <button type="button" data-tool="highlighter">Highlight</button>
+        <button type="button" data-tool="eraser">Eraser</button>
+        <label for="stroke-color">Color</label>
+        <input id="stroke-color" type="color" value="#6d5ce7">
+        <label for="stroke-width">Width</label>
+        <input id="stroke-width" type="range" min="1" max="24" value="4">
+        <button id="highlight-selection" type="button">Highlight selected text</button>
+      </nav>
+      <section id="blocks" aria-label="Spectrum blocks"></section>
+      <p id="empty-hint" hidden>Your note is empty. Add a block to begin.</p>
+      <canvas id="annotation-canvas" aria-label="Spectrum drawing canvas"></canvas>
+    </main>
+    <aside id="chat-panel" aria-label="Spectrum AI chat">
+      <header class="chat-header">
+        <div>
+          <p class="eyebrow">PRISM ASSISTANT</p>
+          <strong>Research chat</strong>
+        </div>
+        <button id="toggle-chat" type="button" title="Collapse chat">−</button>
+      </header>
+      <section id="chat-messages" aria-live="polite"></section>
+      <form id="chat-form">
+        <textarea id="chat-input" rows="3" placeholder="Ask about your notes…"></textarea>
+        <div class="chat-compose">
+          <span id="chat-attachment-count"></span>
+          <button id="chat-send" type="submit">Send</button>
+        </div>
+      </form>
+    </aside>
+  </div>
+  <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
+  <script src="sortable.min.js"></script>
+  <script src="spectrum.js"></script>
+</body>
+</html>

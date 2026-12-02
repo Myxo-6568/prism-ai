@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="glass" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#48484d"/>
+      <stop offset="1" stop-color="#25252a"/>
+    </linearGradient>
+    <linearGradient id="spectrum" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f25b69"/>
+      <stop offset=".22" stop-color="#f5a447"/>
+      <stop offset=".42" stop-color="#e6c84f"/>
+      <stop offset=".62" stop-color="#54ba83"/>
+      <stop offset=".82" stop-color="#579de8"/>
+      <stop offset="1" stop-color="#9872dc"/>
+    </linearGradient>
+  </defs>
+
+  <path d="M253 61
+           Q260 49 267 62
+           L445 405
+           Q452 420 435 420
+           H77
+           Q60 420 67 405
+           Z"
+        fill="url(#glass)"/>
+
+  <path d="M26 250 H187" fill="none" stroke="#34343a"
+        stroke-linecap="round" stroke-width="16"/>
+  <path d="M26 250 H187" fill="none" stroke="#fff"
+        stroke-linecap="round" stroke-width="5"/>
+
+  <path d="M347 230 L487 180
+           M352 237 L490 218
+           M356 244 L493 255
+           M356 251 L490 293
+           M352 258 L486 330
+           M347 265 L480 369"
+        fill="none" stroke="url(#spectrum)" stroke-linecap="round"
+        stroke-width="12"/>
+  <circle cx="347" cy="247" r="11" fill="#fff"/>
+</svg>

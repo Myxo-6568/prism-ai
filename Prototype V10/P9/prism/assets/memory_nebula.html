@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Memory Nebula — Prism</title>
+  <link rel="stylesheet" href="memory_nebula.css">
+</head>
+<body>
+  <aside class="explorer">
+    <header class="explorer-header">
+      <p class="eyebrow">PRISM MEMORY</p>
+      <h1>Memory Nebula</h1>
+      <button id="refresh" type="button" title="Refresh from browsing history">Refresh</button>
+    </header>
+    <label class="search-wrap">
+      <span class="sr-only">Filter nodes</span>
+      <input id="filter" type="search" placeholder="Filter nodes..." autocomplete="off">
+    </label>
+    <div id="tree" class="tree" aria-label="Knowledge graph nodes"></div>
+    <p class="privacy-note">Each dot represents one entry from your History list. History remains on this device.</p>
+    <p id="cache-status" class="cache-status" role="status"></p>
+  </aside>
+  <main class="graph-shell">
+    <canvas id="graph" aria-label="Interactive browsing knowledge graph"></canvas>
+    <div class="graph-controls">
+      <button id="focus" type="button">FOCUS</button>
+    </div>
+    <div class="graph-controls right-controls">
+      <span id="entity-count" class="entity-count">PAGES 0/0</span>
+      <label class="weight-filter">
+        <span class="sr-only">Minimum visit-frequency level; ten means ten or more visits</span>
+        <input id="weight" type="range" min="1" max="10" value="1">
+      </label>
+    </div>
+    <div id="loading" class="loading" hidden>
+      <div class="constellation" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+      <p>Reading your recent browsing history…</p>
+    </div>
+    <div id="empty" class="empty-state" hidden>
+      <h2>Your nebula is waiting</h2>
+      <p>Browse a few pages, then refresh Memory Nebula.</p>
+    </div>
+    <div id="error" class="error-state" hidden role="alert"></div>
+    <section id="detail" class="detail-card" hidden aria-live="polite">
+      <button id="close-detail" class="close-detail" type="button" aria-label="Close details">×</button>
+      <p id="detail-category" class="detail-category"></p>
+      <h2 id="detail-title"></h2>
+      <p id="detail-summary"></p>
+      <div id="detail-meta" class="detail-meta"></div>
+      <div id="detail-urls" class="detail-urls"></div>
+    </section>
+  </main>
+  <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
+  <script src="memory_nebula.js"></script>
+</body>
+</html>
