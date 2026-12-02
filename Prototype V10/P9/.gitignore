@@ -1,0 +1,27 @@
+# Local secrets and environment-specific configuration
+.env
+.env.*
+!.env.example
+
+# Python virtual environments, caches, and test/build output
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+build/
+dist/
+*.egg-info/
+
+# Local editor and operating-system files
+.idea/
+.vscode/
+.DS_Store
+
+# Local application databases and logs
+*.sqlite
+*.sqlite3
+*.db
+*.log

@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "prism-browser"
+version = "0.3.0"
+description = "PyQt6 research browser with AI tab distillation, Spectrum notes, browsing history, and AWS S3 cloud sync."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "PyQt6>=6.6",
+    "PyQt6-WebEngine>=6.6",
+    "beautifulsoup4>=4.12",
+    "boto3>=1.34",
+    "certifi>=2024.2.2",
+    "google-genai>=1.0",
+    "python-dotenv>=1.0",
+    "Markdown>=3.5",
+]
+
+[project.scripts]
+prism-s3-sync = "prism.storage.s3_sync:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["prism*"]
+
+[tool.setuptools.package-data]
+prism = ["assets/*", "assets/**/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["prism/tests"]
+pythonpath = ["."]
